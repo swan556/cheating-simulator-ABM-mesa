@@ -1,25 +1,46 @@
-# Model specification (draft template)
+# Model specification
 
-Do not treat placeholders or illustrative scenarios as approved assumptions.
+All behavioral rules and parameters below are **explicit modeling hypotheses** for simulation experiments, not empirical claims about human behavior.
 
 | Topic | Decision |
 |---|---|
-| Entities / attributes | <|agent and environment state|> |
-| Space / topology / units | <|geometry, distance metric, movement rules|> |
-| Relationships | <|link semantics, constraints, formation and removal|> |
-| Initialization | <|distributions and initial conditions|> |
-| Time | <|tick meaning and duration|> |
-| Activation | <|sequential or simultaneous; order and visibility|> |
-| Interactions | <|eligibility, probability rules, effects and resolution|> |
-| Termination | <|stop condition|> |
-| Metrics | <|observables, denominators and collection cadence|> |
-| Experiments | <|seeds, parameter ranges, controls, repetitions|> |
+| Entities / attributes | **TownAgent** (`ContinuousSpaceAgent` subclass, `N=100` baseline): `home_pos`, `work_id`/`work_pos` (assigned to 1 of `4` companies), `favorite_shops` (subset of town shops/markets), `current_target`, `partner` (`TownAgent | None`), `relationship_start_tick`, `re_pair_cooldown`, `base_logit` (individual baseline propensity), `cheated_count`, `ever_cheated`, `acted_this_tick`, `known_cheaters` (set of agent IDs known to have cheated), `pending_known_cheaters` (staged for next-tick visibility). **Venues** (immutable town layout): homes, 4 workplaces (`companies`), and `n_shops` (default `5`) shops/markets, each with a `(x, y)` coordinate and jitter radius `venue_radius`. |
+| Space / topology / units | **2D toroidal continuous space** via `mesa.experimental.continuous_space.ContinuousSpace(dimensions=[[0.0, 100.0], [0.0, 100.0]], torus=True, random=model.random)` (1 unit $\approx 100\text{ m}$, town $= 10\text{ km} \times 10\text{ km}$). Minimum-image Euclidean toroidal distance everywhere. Agents move continuously at `speed` units/hour (default `35.0`) along the shortest toroidal vector toward their active venue + small within-venue jitter (`venue_radius`, default `1.5`) to prevent exact coordinate stacking (`d = 0`). |
+| Relationships | **Partnerships:** Homogeneous pool, strictly reciprocal monogamous dyads (`a.partner is b <=> b.partner is a`, `a.partner is not a`). Broken-up/single agents may re-pair after `re_pair_cooldown_hours` (configurable; can be set to `0` to disable re-pairing). **Friend graph:** Undirected, static symmetric graph of social cliques (Stochastic Block Model or small-world cliques, mean degree ~6, configurable `workplace_friend_bias` to control overlap with coworkers). An agent's own romantic partner is explicitly excluded from peer-norm friend calculations. |
+| Initialization | `population=100`, `n_companies=4`, `n_shops=5`, `initial_partnered_fraction=0.8` (40 couples, 20 singles), `non_cohabiting_fraction=0.25` (fraction of couples assigned separate homes to create baseline long-distance separation; cohabiting couples share `home_pos`). Deterministic layout, pairing, and friend-graph generation using `model.random`. |
+| Time | **1 tick = 1 hour** (`24` ticks/day, `168` ticks/week). Weekly routine schedule: Mon–Fri work hours (`9–16`), post-work shop/market window (`17–19`, visited probabilistically) or home; Sat–Sun higher shop/market visit probability (`11–19`), otherwise home; nights (`21–7`) at home. |
+| Activation | **Staged activation** per tick via Mesa `3.5.4` `AgentSet` (`self.agents.do` / `self.agents.shuffle_do`), with deterministic `unique_id` sorting before `self.random` shuffles: **(1) Move:** `do("move_toward_schedule")` updates all positions (`agent.position = space.torus_correct(new_pos)` so setter wraps bounds). **(2) Snapshot:** compute frozen start-of-tick `known_friend_cheating_fraction` and partner separation metrics (`next-tick` peer propagation). **(3) Encounters & Cheating:** `shuffle_do("attempt_encounter")` checks eligible non-partner agents within `r_meet` (`default 2.0`), respecting a strict **1-interaction-per-tick lock** (`acted_this_tick`). **(4) Confiding, Discovery, Breakups & Re-pairing:** resolve confiding to friends, witness/leak/mutual-friend gossip discovery, breakups, and eligible single re-pairing. **(5) Collect:** record `DataCollector` metrics daily (every 24 ticks, plus step 0 / final tick as configured). |
+| Interactions | **Dyadic cheating (mutual consent):** For an encounter between $(u, v)$ where $u \neq v$, $u.\text{partner} \neq v$, at least one is partnered, and neither has `acted_this_tick`: both evaluate logistic acceptance $p_a = \sigma(\text{logit}_0 + \beta_{\text{sep}} \cdot s_{\text{sep}}(a) + \beta_{\text{peer}} \cdot f_{\text{known}}(a) - \beta_{\text{watch}} \cdot \mathbb{1}_{\text{partner\_within\_watch}})$, where $s_{\text{sep}}(a) \in [0, 1]$ measures normalized toroidal partner distance (`0` if single, scaled by `d(a, partner) / half_diag` or `non_cohabiting`), and $f_{\text{known}}(a) \in [0, 1]$ is the start-of-tick fraction of $a$'s non-partner friends in `a.known_cheaters`. Cheating occurs iff both roll `< p_u` and `< p_v` (using calibrated low hourly baseline `logit_0 = -4.2`, so multi-hour coworker co-presence does not saturate on Day 1). **Confiding:** A cheater confides in each non-partner friend with probability `confide_prob` (queued into `pending_known_cheaters`, visible next tick). **Discovery:** A partnered cheater's infidelity is discovered if **(a) direct witness** (partner within `r_watch`, e.g. `4.0`, during encounter), **(b) suspicion/leak** (`leak_prob` per cheating act), or **(c) mutual-friend gossip** (a friend who knows of the cheating is also friends with the betrayed partner, checked with `gossip_prob` per tick/event). On discovery, breakup occurs with probability `breakup_prob` (default `1.0`), setting both partners single with `re_pair_cooldown`. |
+| Termination | Fixed horizon: `max_days = 180` (`4,320` hourly ticks) via `model.running` / `batch_run(..., max_steps=4320)`. |
+| Metrics | Collected daily (every 24 ticks) in `mesa.DataCollector`: `partnered_fraction` (`partnered / N`), `daily_cheating_events` (raw count in past 24h), `daily_cheating_rate` (`daily_cheating_events / mean_partnered_agents`, `0.0` if `0`), `cumulative_cheater_fraction` (`ever_cheated_agents / N`), `daily_breakups`, `mean_relationship_duration_hours`, `mean_known_friend_cheating_fraction`, and `friend_cheating_assortativity` (or neighbor-cheater correlation). |
+| Experiments | `mesa.batch_run` (`rng=seeds`, never deprecated `iterations`) running controlled ablations: `(beta_sep in [0, mid, high]) x (beta_peer in [0, mid, high]) x (workplace_friend_bias in [0.0, 0.5])` plus baseline controls (`confide_prob=0`, `non_cohabiting_fraction=0` vs `0.5`), with `>= 10–20` deterministic seeds per cell. |
 
 ## Invariants and tests
-Record invariants such as valid coordinates, reciprocal links, bounded probabilities and no duplicate relationships where applicable. Specify fixed scenarios and expected transitions.
+- **Structural invariants (checked on every `step` in property tests):**
+  1. `0 <= x < width` and `0 <= y < height` for all agents (no `NaN`/`inf`, strictly within `[0, 100)`).
+  2. Partnership reciprocity: `a.partner is b` iff `b.partner is a`, and `a.partner is not a`.
+  3. Friend graph symmetry & simplicity: `v in u.friends` iff `u in v.friends`, `u not in u.friends`, static edge count across ticks.
+  4. Partner exclusion: `partner` is never counted in `f_known(a)` even if `partner` and `a` share a friend edge.
+  5. Bounded probabilities: every computed probability (`p_accept`, `confide_prob`, `leak_prob`, `gossip_prob`, `breakup_prob`) satisfies `0.0 <= p <= 1.0` and is finite.
+  6. Single-action lock: no agent participates in more than one cheating encounter in a single tick.
+- **Scenario & regression tests:**
+  - Same `rng` seed produces identical daily `DataCollector` DataFrames and agent states.
+  - Toroidal movement wraps across `x=0`/`x=100` along the shortest path without overshoot.
+  - Direct-witness discovery triggers when partner is within `r_watch`; chaperone penalty reduces acceptance probability when partner is nearby.
+  - Next-tick peer propagation: confiding in tick `t` does *not* alter another friend's `f_known` during tick `t`, only starting tick `t + 1`.
+  - Ablation sanity: `beta_peer > 0` increases friend-clustered cheating relative to `beta_peer = 0` when `confide_prob > 0`; `beta_sep > 0` increases cheating among separated couples relative to `beta_sep = 0`.
 
 ## Optional social-simulation considerations
-For a model involving partners, distance and friend-group influences, explicitly decide graph semantics, relationship reciprocity, distance metric, risk interpretation, whether effects propagate immediately or next tick, and competing interactions. Keep all behavior rules labeled as hypotheses, not empirical human behavioral claims. No numeric coefficients or probabilities are preselected here.
+- **Graph semantics:** Undirected, unweighted, static clique-based social graph (`friends`); separate from romantic `partner` links.
+- **Relationship reciprocity:** Partnerships are strictly symmetric 1-to-1 links; breakups clear both sides atomically.
+- **Distance metric:** Minimum-image Euclidean distance on a 2D `[0, 100) x [0, 100)` torus.
+- **Risk interpretation:** Logistic acceptance probabilities represent abstract per-encounter hazard modifiers (modeling hypotheses), calibrated for hourly ticks (`24` ticks/day).
+- **Propagation timing:** Friend knowledge (`known_cheaters`) updates in a pending buffer and promotes at the start of the next tick (`t + 1`) so within-tick activation order cannot create same-tick contagion cascades.
+- **Competing interactions:** Staged activation with `acted_this_tick` limits each agent to at most one encounter resolution per hourly tick; candidate neighbors are sorted by `unique_id` before seeded shuffling so iteration order is independent of Python hash randomization.
 
 ## Decisions / limitations
-Record approved decisions, their rationale, open questions and validation evidence.
+- **2026-12-07 (Design Interview):**
+  - Chose romantic infidelity & social-network dynamics in a 100-agent town (`4` companies, `5` shops/markets, homes) over abstract random walks or network-only models.
+  - Chose hourly ticks (`24/day`) with continuous shortest-path toroidal movement between scheduled venues rather than daily jumps, requiring careful low hourly baseline hazard calibration (`logit_0`) and venue radius jitter (`venue_radius`) to avoid coordinate-stacking and Day-1 saturation.
+  - Verified Mesa `v3.5.4` APIs against upstream `v3.5.4` source: `mesa.experimental.continuous_space.ContinuousSpace` / `ContinuousSpaceAgent` (requires assigning `agent.position = space.torus_correct(...)` rather than in-place `+=` to trigger wrapping), `AgentSet.do` / `shuffle_do` for staged activation without deprecated `mesa.time` schedulers, `DataCollector`, and `mesa.batch_run(..., rng=...)` (avoiding deprecated `iterations`).
+  - **Environment note:** `uv` (`0.13.13`), `uv.lock`, and `.venv` were bootstrapped locally using system CPython `3.14.10` (within `requires-python = ">=3.12,<3.15"`) with `mesa==3.5.4`. All `ruff`, `pyright`, and `pytest` checks pass under `uv run --locked python scripts/check.py`.

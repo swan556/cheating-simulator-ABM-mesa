@@ -9,7 +9,7 @@ def main() -> int:
         ("ruff", "check", "."),
         ("ruff", "format", "--check", "."),
         ("pyright",),
-        ("pytest", "--cov=mesa_starter", "--cov-branch", "--cov-report=term-missing"),
+        ("pytest", "--cov=cheating_simulator", "--cov-branch", "--cov-report=term-missing"),
     )
     failures = []
     for check in checks:
