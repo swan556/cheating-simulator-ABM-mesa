@@ -1,0 +1,48 @@
+[project]
+name = "mesa-agy-starter"
+version = "0.1.0"
+description = "Version-aware agent-based simulation starter"
+readme = "README.md"
+requires-python = ">=3.12,<3.15"
+dependencies = ["mesa==3.5.4"]
+
+[dependency-groups]
+dev = ["ruff>=0.11,<1", "pyright>=1.1.400,<2", "pytest>=8,<10", "pytest-cov>=6,<8", "hypothesis>=6,<7", "pre-commit>=4,<5", "pyyaml>=6,<7"]
+
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mesa_starter"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP", "B", "SIM", "RUF", "PERF", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["S101"]
+"scripts/**/*.py" = ["S603"] # Local fixed-argument subprocess calls.
+
+[tool.pyright]
+include = ["src", "tests"]
+pythonVersion = "3.12"
+typeCheckingMode = "standard"
+reportUnnecessaryTypeIgnoreComment = "warning"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-config --strict-markers"
+filterwarnings = ["error::FutureWarning:mesa(\\.|$)", "error::DeprecationWarning:mesa(\\.|$)"]
+markers = ["slow: computationally expensive experiment or test"]
+
+[tool.coverage.run]
+branch = true
+source = ["mesa_starter"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
